@@ -221,11 +221,15 @@ for (i in 3:ncol(nematode_w)) {
   statsum <- meancv(nematode_w[[i]])
   
   # Appending results to the empty data frame  
-  
+  nematode_meancv$variable[[i-2]] <- varname
+  nematode_meancv$mean[[i-2]] <- statsum$mean
+  nematode_meancv$cv[[i-2]] <- statsum$cv
   # Print a message
+  print(paste("Finished with variable", varname))
 }
 
-# [i] single gives a tibble while [[i]] gives a vector. The function requires a vector
+# [i] single gives a tibble while [[i]] gives a vector. The function requires a vector.
+# paste function allows us to combine message with a variable that is changing as we have in loops.
 ```
 
 Let's inspect `nematode_meancv`  
@@ -253,17 +257,35 @@ This approach creates a bit of a brain-twist, since we are creating data sets (a
 
 
 ```{r}
-nematode_mods 
+nematode_mods <- nematode_w %>%
   # Pivotting longer for the response variables
-
-  # Pivotting longer for the explanatory variables  
-
+  pivot_longer(cols = mel_s:eggs_r,
+               names_to = "resp_var",
+               values_to = "resp_val"
+               ) %>%
+  # Pivotting longer for the explanatory variables
+  pivot_longer(cols = b:nli,
+               names_to = "exp_var",
+               values_to = "exp_val"
+               ) %>%
+  arrange(resp_var, exp_val) %>%
   # Creating groups of resp_var and exp_var
-
+  group_by(resp_var, exp_var) %>%
+  nest() %>% 
   # Applying linear model to each element
-
+  mutate(lm = map(data, #data is on the general data column that we want to iterate on  while the lm function will be on the subset of the data (tibble) in that column (lm(y~x))
+                  ~lm(resp_val ~ exp_val,
+                      data = .x) # .x is a place holder for map function
+    )) %>%
   # Extracting R2 for each element  
-
+  mutate(r2 = map(lm,
+                  ~summary(.x)$r.squared
+                  ))
+nematode_mods
+# we need to have a column with all our response variables and one with all our explanatory variables
+# nest gives the data in tibble, so we have data inside our data frame. We can view each using nematode_mods$data[1] for first row data
+#nematode_mods$data[1]
+#nematode_mods$lm[1]
 
 ```
 Above we used the `map()` function because we only had one iterating element (i.e., data).  
@@ -271,20 +293,45 @@ Above we used the `map()` function because we only had one iterating element (i.
 Now, let's unnest the r2 values, then only keep the largest r2 for each response variable, and make some plots.  
 
 ```{r}
-nematode_mods_sel 
-
+nematode_mods_sel <- nematode_mods %>%
+  unnest(r2) %>%
+  group_by(resp_var) %>%
+  filter(r2 == max(r2)) # we can use slice_max(r2) instead of the filter (r2 == max(r2))
 
 nematode_mods_sel
 ```
 
 
 ```{r}
-nematode_mods_sel_plots 
+nematode_mods_sel_plots <- nematode_mods_sel %>%
   # Making scatterplots with r2 in subtitle
-
+  mutate(splot = map2(data, r2,
+                      ~ggplot(data = .x,
+                              aes(x = exp_val,
+                                  y = resp_val)) +
+                        geom_point() +
+                        geom_smooth(method = "lm") +
+                        labs(subtitle = paste("R2:", round(.y, 3)))
+                      )) %>%
   # Making scatterplots with r2 in subtitle, and correct x and y axis titles  
+  mutate(splot_better = pmap(list(.df = data,
+                                  .r2 = r2,
+                                  .rv = resp_var,
+                                  .ev = exp_var),
+                             function(.df, .r2, .rv, .ev)
+                               ggplot(data = .df,
+                                      aes(x = exp_val,
+                                          y = resp_val)) +
+                               geom_point() +
+                               geom_smooth(method = "lm") +
+                               labs(subtitle = paste("R2:",
+                                                     round(.r2, 3)),
+                             x = .ev,
+                             y = .rv
+                                  )))
 
-
+nematode_mods_sel_plots
+nematode_mods_sel_plots$splot_better[3] # to call each plot
 ```
 Now, we had 2 iterating elements to create `splot`, so we needed to use `map2()`.  
 
@@ -292,7 +339,7 @@ Also, with more than 2 iterating elements to create `splot_better`, we used the 
 
 Let's print the first plot:
 ```{r}
-
+nematode_mods_sel_plots$splot_better[1] 
 ```
 
 Now, let's print all of the plots  
@@ -307,11 +354,14 @@ Finally, let's save all these plots as one figure.
 ```{r}
 library(gridExtra)
 
-allplots 
+allplots <- marrangeGrob(nematode_mods_sel_plots$splot_better,
+                         ncol = 4, nrow = 4
+                         )
 
 allplots
 
-
+ggsave(plot = allplots,
+       "../output/allplots.png")
 ```
 
 
